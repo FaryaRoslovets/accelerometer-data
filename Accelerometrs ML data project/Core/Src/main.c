@@ -18,12 +18,13 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "i2c.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
 
 /* USER CODE END Includes */
 
@@ -56,7 +57,37 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+#define MPU_ADDR (0x68 << 1)   // адрес датчика
 
+// mpu_restart (моё) — сбросить связь с датчиком и заново его настроить
+static void mpu_restart(void)
+{
+  // 1. выключить блок I2C
+  HAL_I2C_DeInit(&hi2c1);
+
+  // 2. сделать PB8 (провод SCL) обычной ножкой и 9 раз дёрнуть её
+  GPIO_InitTypeDef pin = {0};
+  pin.Pin   = GPIO_PIN_8;
+  pin.Mode  = GPIO_MODE_OUTPUT_OD;
+  pin.Pull  = GPIO_NOPULL;
+  pin.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &pin);
+  for (int i = 0; i < 9; i++) {
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);  // SCL вниз
+    HAL_Delay(1);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);    // SCL вверх
+    HAL_Delay(1);
+  }
+
+  // 3. включить I2C заново
+  MX_I2C1_Init();
+
+  // 4. разбудить и настроить датчик
+  uint8_t wake = 0, range = 0x08, filter = 4;
+  HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, 0x6B, I2C_MEMADD_SIZE_8BIT, &wake, 1, 100);
+  HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, 0x1C, I2C_MEMADD_SIZE_8BIT, &range, 1, 100);
+  HAL_I2C_Mem_Write(&hi2c1, MPU_ADDR, 0x1A, I2C_MEMADD_SIZE_8BIT, &filter, 1, 100);
+}
 /* USER CODE END 0 */
 
 /**
@@ -89,12 +120,21 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART2_UART_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
   GPIO_InitTypeDef led = {0};          // завести переменную под настройки
   led.Pin   = GPIO_PIN_5;              // какой вывод: 5
   led.Mode  = GPIO_MODE_OUTPUT_PP;     // режим: выход             // подтяжка: нет
   led.Speed = GPIO_SPEED_FREQ_LOW;     // скорость: низкая
   HAL_GPIO_Init(GPIOA, &led);          // применить к группе A
+
+
+  HAL_Delay(100);   // дать датчику запуститься после включения
+  mpu_restart();    // настроить датчик
+
+  uint8_t b[6];                    // 6 байт от датчика: по 2 на ось
+  char text[64];                   // строка для компьютера
+  uint32_t next = HAL_GetTick();   // когда делать следующий замер
 
   /* USER CODE END 2 */
 
@@ -105,14 +145,32 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
-	     /* HAL_GPIO_TogglePin  [HAL] переключить вывод: был включён — выключит, и наоборот.
-	        GPIOA               [HAL] группа выводов A.
-	        GPIO_PIN_5          [HAL] вывод 5 в этой группе. Вместе это PA5,
-	                            к нему на плате подключён зелёный светодиод LD2. */
+	  while ((int32_t)(HAL_GetTick() - next) < 0) {}   // ждать своего момента
+	  next += 16;                                       // каждые 16 мс
 
-	     HAL_Delay(500);
-	     /* HAL_Delay  [HAL] подождать 500 миллисекунд. */
+	  int n;   // длина строки
+	  HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x3B,
+	                                          I2C_MEMADD_SIZE_8BIT, b, 6, 10);
+	  int zeros = (b[0] | b[1] | b[2] | b[3] | b[4] | b[5]) == 0;
+	  if (st == HAL_OK && !zeros)
+	  {
+	    float k = 9.80665f / 8192;
+	    float x = (int16_t)(b[0] << 8 | b[1]) * k;
+	    float y = (int16_t)(b[2] << 8 | b[3]) * k;
+	    float z = (int16_t)(b[4] << 8 | b[5]) * k;
+	    n = snprintf(text, sizeof text, "%.3f,%.3f,%.3f\r\n", x, y, z);
+	  }
+	  else
+	  {
+	    if (st != HAL_OK)
+	      n = snprintf(text, sizeof text, "I2C error %d\r\n", st);
+	    else
+	      n = snprintf(text, sizeof text, "MPU zeros\r\n");
+	    mpu_restart();
+	    next = HAL_GetTick();
+	  }
+
+	  HAL_UART_Transmit(&huart2, (uint8_t *)text, n, 20);
 
   }
   /* USER CODE END 3 */

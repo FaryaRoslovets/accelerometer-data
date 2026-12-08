@@ -1,3 +1,4 @@
-../Core/Src/main.c:66:5:main	1
-../Core/Src/main.c:125:6:SystemClock_Config	3
-../Core/Src/main.c:170:6:Error_Handler	1
+../Core/Src/main.c:63:13:mpu_restart	2
+../Core/Src/main.c:97:5:main	5
+../Core/Src/main.c:183:6:SystemClock_Config	3
+../Core/Src/main.c:228:6:Error_Handler	1
