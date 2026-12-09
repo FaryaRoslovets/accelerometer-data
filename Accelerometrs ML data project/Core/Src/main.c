@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include "ei_main.h"
 
 /* USER CODE END Includes */
 
@@ -151,6 +152,7 @@ int main(void)
 	  next += 16;                                       // каждые 16 мс
 
 	  int n;   // длина строки
+	  int r = 0;   // ответ модели: 0 — окно не полное, 1 — результат готов, -1 — ошибка
 	  HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, MPU_ADDR, 0x3B,
 	                                          I2C_MEMADD_SIZE_8BIT, b, 6, 10);
 	  int zeros = (b[0] | b[1] | b[2] | b[3] | b[4] | b[5]) == 0;
@@ -161,6 +163,8 @@ int main(void)
 	    float y = (int16_t)(b[2] << 8 | b[3]) * k;
 	    float z = (int16_t)(b[4] << 8 | b[5]) * k;
 	    n = snprintf(text, sizeof text, "%.3f,%.3f,%.3f\r\n", x, y, z);
+
+	    r = ei_add_sample(x, y, z);   // замер в модель
 	  }
 	  else
 	  {
@@ -170,9 +174,24 @@ int main(void)
 	      n = snprintf(text, sizeof text, "MPU zeros\r\n");
 	    mpu_restart();
 	    next = HAL_GetTick();
+
 	  }
 
 	  HAL_UART_Transmit(&huart2, (uint8_t *)text, n, 20);
+
+	  if (r == 1)   // окно набралось — печатаем 4 вероятности
+	  		  {
+	  		    for (int i = 0; i < ei_label_count(); i++)
+	  		    {
+	  		      n = snprintf(text, sizeof text, "R,%s,%.2f\r\n", ei_label(i), ei_value(i));
+	  		      HAL_UART_Transmit(&huart2, (uint8_t *)text, n, 20);
+	  		    }
+	  		  }
+	  		  else if (r < 0)
+	  		  {
+	  		    n = snprintf(text, sizeof text, "R,error\r\n");
+	  		    HAL_UART_Transmit(&huart2, (uint8_t *)text, n, 20);
+	  		  }
 
   }
   /* USER CODE END 3 */
